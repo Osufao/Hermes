@@ -16,7 +16,14 @@ jobs:
         run: |
           M=m_agrg22e32m265to6tppobszkni
           A=https://api.instabox.sh
-          J=$(curl -sS -m 60 -H "X-API-Key: $K" "$A/v1/machines/$M")
+          R=$(curl -sS -m 60 -w '\n%{http_code}' -H "X-API-Key: $K" "$A/v1/machines/$M")
+          H=$(printf '%s' "$R" | tail -n1)
+          J=$(printf '%s' "$R" | sed '$d')
+          if [ "$H" != "200" ]; then
+            echo "GET machine failed: HTTP $H"
+            echo "$J"
+            exit 1
+          fi
           S=$(printf '%s' "$J" | jq -r '.state // .status // "unknown"')
           C=$(printf '%s' "$J" | jq -r '.cooldownUntil // empty')
           echo "state=$S cooldown=${C:-none}"
@@ -25,9 +32,15 @@ jobs:
               echo "in cooldown; leaving it"
               exit 0
             fi
-            curl -sS -m 60 -X POST "$A/v1/machines/$M/resume" -H "X-API-Key: $K" -H "Idempotency-Key: $(cat /proc/sys/kernel/random/uuid)" -w '\nHTTP:%{http_code}\n'
+            R=$(curl -sS -m 60 -X POST "$A/v1/machines/$M/resume" -H "X-API-Key: $K" -H "Idempotency-Key: $(cat /proc/sys/kernel/random/uuid)" -w '\n%{http_code}')
+            H=$(printf '%s' "$R" | tail -n1)
+            echo "resume -> HTTP $H"
+            case "$H" in 2*) ;; *) exit 1 ;; esac
           elif [ "$S" = "stopped" ]; then
-            curl -sS -m 60 -X POST "$A/v1/machines/$M/start" -H "X-API-Key: $K" -H "Idempotency-Key: $(cat /proc/sys/kernel/random/uuid)" -w '\nHTTP:%{http_code}\n'
+            R=$(curl -sS -m 60 -X POST "$A/v1/machines/$M/start" -H "X-API-Key: $K" -H "Idempotency-Key: $(cat /proc/sys/kernel/random/uuid)" -w '\n%{http_code}')
+            H=$(printf '%s' "$R" | tail -n1)
+            echo "start -> HTTP $H"
+            case "$H" in 2*) ;; *) exit 1 ;; esac
           else
             echo "nothing to do"
           fi
