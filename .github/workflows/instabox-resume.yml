@@ -1,0 +1,60 @@
+name: instabox resume
+
+  on:
+    schedule:
+      - cron: "*/30 * * * *"
+    workflow_dispatch:
+
+  concurrency:
+    group: instabox-resume
+    cancel-in-progress: false
+
+  jobs:
+    resume:
+      runs-on: ubuntu-latest
+      timeout-minutes: 5
+      env:
+        INSTABOX_API_KEY: ${{ secrets.INSTABOX_API_KEY }}
+        MACHINE: m_agrg22e32m265to6tppobszkni
+      steps:
+        - name: Resume if paused and out of cooldown
+          run: |
+            set -uo pipefail
+            API="${INSTABOX_API_URL:-https://api.instabox.sh}"
+            : "${INSTABOX_API_KEY:?INSTABOX_API_KEY secret is missing}"
+
+            post() {
+              curl -sS -m 60 -X POST "$API/v1/machines/$MACHINE/$1" \
+                -H "X-API-Key: $INSTABOX_API_KEY" \
+                -H "Idempotency-Key: $(cat /proc/sys/kernel/random/uuid)" \
+                -w '\nHTTP:%{http_code}\n'
+            }
+
+            resp=$(curl -sS -m 60 -H "X-API-Key: $INSTABOX_API_KEY" "$API/v1/machines/$MACHINE")
+            state=$(printf '%s' "$resp" | jq -r '.state // .status // "unknown"')
+            cooldown=$(printf '%s' "$resp" | jq -r '.cooldownUntil // empty')
+            echo "state=$state cooldownUntil=${cooldown:-none}"
+
+            now=$(date -u +%s)
+            in_cooldown=0
+            if [ -n "$cooldown" ]; then
+              c=$(date -u -d "$cooldown" +%s 2>/dev/null || echo 0)
+              [ "$c" -gt "$now" ] && in_cooldown=1
+            fi
+
+            case "$state" in
+              running|starting)
+                echo "running: nothing to do" ;;
+              paused|pausing|suspended|suspending)
+                if [ "$in_cooldown" = 1 ]; then
+                  echo "in cooldown until $cooldown; leaving it"
+                else
+                  echo "resuming"
+                  post resume
+                fi ;;
+              stopped|stopping)
+                echo "starting"
+                post start ;;
+              *)
+                echo "state $state: nothing to do" ;;
+            esac
